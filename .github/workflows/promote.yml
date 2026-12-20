@@ -1,0 +1,36 @@
+name: promote
+
+# Makes one release the permanent download: after it runs,
+# https://github.com/<owner>/clinics-releases/releases/latest/download/clinics.apk
+# serves that release's APK. Builds are published as pre-releases first (the build
+# job of the private repository does that), so nothing reaches new installs until
+# the owner starts this workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to promote, for example clinics-57"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Promote the release and check the permanent link
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in clinics-[0-9]*) ;; *) echo "The tag must look like clinics-57."; exit 1;; esac
+          gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name' | grep -qx 'clinics.apk' \
+            || { echo "Release $TAG has no clinics.apk."; exit 1; }
+          gh release edit "$TAG" --repo "$REPO" --prerelease=false --latest
+          expected="$(gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[] | select(.name=="clinics.apk") | .size')"
+          got="$(curl -fsSL "https://github.com/$REPO/releases/latest/download/clinics.apk" | wc -c)"
+          echo "expected $expected bytes, the permanent link served $got bytes"
+          [ "$expected" = "$got" ] || { echo "The permanent link does not serve $TAG."; exit 1; }
